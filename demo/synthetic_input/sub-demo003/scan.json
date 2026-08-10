@@ -1,0 +1,17 @@
+{
+  "sub": "sub-demo003",
+  "ses": "ses-20260101",
+  "SeriesDescription": "T2w",
+  "orientation": "sagittal",
+  "mock_vertebrae": [
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L5",
+    "T10",
+    "T11",
+    "T12"
+  ],
+  "_comment": "synthetic fixture \u2014 not clinical data"
+}

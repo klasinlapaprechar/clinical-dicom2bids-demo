@@ -1,0 +1,8 @@
+input_dir: demo/synthetic_input
+output_dir: demo/output
+checks:
+  metadata_rules: true
+  anatomy_mock: true
+  learned_classifier: false
+voi_classification: percentage
+threshold_pct: 0.15
