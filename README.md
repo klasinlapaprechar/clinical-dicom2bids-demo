@@ -10,6 +10,19 @@ Label scarcity blocks a universal CNN across T1/FLAIR/etc. Operational need rema
 
 ## Pipeline stages
 
+**Production pipeline** (BIDS in → split → parallel segmentation + rules → master merge):
+
+![Image acquisition and segmentation pipeline](assets/pipeline.png)
+
+| Stage | Input | Output |
+|-------|--------|--------|
+| 1 — Split | BIDS dataset | NIfTI-only set · JSON-only set |
+| 2 — Segmentation | NIfTI | `segmentation_results.csv` (pred VOI via TotalSegmentator) |
+| 3 — Rules | JSON sidecars | `rules_results.csv` (pred type / acq from TE·TR·TI + orientation) |
+| 4 — Master merge | both CSVs | `master.csv` + new BIDS path per scan |
+
+**Public demo** (synthetic stub — manifest only, no real DICOM or TotalSegmentator):
+
 ```text
 synthetic NIfTI + sidecar JSON
         │
