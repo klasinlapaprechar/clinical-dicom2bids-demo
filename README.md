@@ -1,40 +1,49 @@
-# Clinical DICOM→BIDS Pipeline Demo
+# Clinical DICOM to BIDS Pipeline
 
-**Step 3** of a three-part portfolio: the **production merge pipeline** that turns an already-converted BIDS corpus into per-scan predictions and target paths. Upstream research: [spine-mri-ml-benchmark](https://github.com/klasinlapaprechar/spine-mri-ml-benchmark) (supervised classifiers) · [totalsegmentator-probe-study](https://github.com/klasinlapaprechar/totalsegmentator-probe-study) (frozen-encoder alternative).
+Through testing TotalSegmentator together with a rules-based approach for **type** and **acq**, we came up with a working pipeline. TotalSegmentator reads the image and says which part of the spine the scan covers. The rules read the header and say what the contrast is and which plane it was acquired in. Those two answers are merged into one row per scan, with a new BIDS path.
 
-> Synthetic fixtures only. No clinical DICOM/NIfTI, no PHI, no secure run artifacts.
+## How it runs
 
-## Pipeline overview
-
-The final system does **not** re-run DICOM conversion in this stage. Input is a **BIDS dataset (already converted)**. The pipeline splits modalities, runs **parallel** anatomy and metadata branches, then merges into one auditable master table with a new BIDS path per scan.
-
-**Production pipeline** (BIDS in → split → parallel segmentation + rules → master merge):
+The input is a BIDS dataset that has already been converted. This stage does not turn DICOM into NIfTI again. It splits images from headers, runs the two branches in parallel, and joins them.
 
 ![Image acquisition and segmentation pipeline](assets/pipeline.png)
 
-| Stage | Input | Output | What it produces |
-|-------|--------|--------|------------------|
-| 1 — Split | BIDS dataset | NIfTI-only set · JSON-only set | Decouple image segmentation from sidecar rule passes |
-| 2 — Segmentation | NIfTI volumes | `segmentation_results.csv` | **pred VOI** — vertebra coverage via TotalSegmentator `vertebrae_mr` → cervical / thoracic / lumbar (and joint labels where applicable) |
-| 3 — Rules | JSON sidecars | `rules_results.csv` | **pred type / pred acq** — deterministic fields (TE·TR·TI + orientation); ~99.3% joint accuracy on 138-scan eval in production |
-| 4 — Master merge | both CSVs | `master.csv` | Join on scan stem → one row per scan with predictions + **new BIDS path** |
 
-Stage 2 and 3 run in parallel because VOI comes from **images** while type/acq come from **metadata** (when sidecars are complete). Stage 4 is the audit surface: every scan gets a single merged record before rename/copy into the target BIDS tree.
+| Stage            | Input         | Output                           | What it produces                                                |
+| ---------------- | ------------- | -------------------------------- | --------------------------------------------------------------- |
+| 1 — Split        | BIDS dataset  | NIfTI-only set and JSON-only set | Images go one way, headers go the other                         |
+| 2 — Segmentation | NIfTI volumes | `segmentation_results.csv`       | **pred VOI** from TotalSegmentator `vertebrae_mr`               |
+| 3 — Rules        | JSON sidecars | `rules_results.csv`              | **pred type** and **pred acq** from TE, TR, TI, and orientation |
+| 4 — Master merge | both CSVs     | `master.csv`                     | One row per scan, joined on the scan name, plus a new BIDS path |
 
-**Optional learned adapter (production):** when rules are insufficient, type/acq can be overridden or augmented by weights from [spine-mri-ml-benchmark](https://github.com/klasinlapaprechar/spine-mri-ml-benchmark) + [Hugging Face](https://huggingface.co/klasinlapaprechar/spine-mri-vision-model-training). TotalSegmentator probing ([totalsegmentator-probe-study](https://github.com/klasinlapaprechar/totalsegmentator-probe-study)) informed that decision but is not the deployed classifier.
 
-**Public demo** (synthetic stub — manifest only, no real DICOM or TotalSegmentator):
+Stage 2 and stage 3 run at the same time because VOI comes from the picture and type and acq come from the header, when the header is complete. Stage 4 is the check. Every scan gets one merged record before it is copied into the new BIDS tree.
 
-```text
-synthetic NIfTI + sidecar JSON
-        │
-        ├─► rules metadata (type / acq from sidecar fields)
-        ├─► anatomical coverage (TotalSegmentator vertebrae → VOI; mocked in public demo)
-        ├─► optional hook: learned type/acq classifier weights (sibling benchmark repo / HF)
-        └─► BIDS target filename + row-level audit CSV
-```
+These were the results of the pipeline as a whole.
 
-Supporting tooling (described; synthetic stubs here): dataset QA, diversity checks, subject-safe split construction, synthetic-data generators for CI without PHI.
+## Results
+
+On 264 scans, weighted accuracy was **96.6%** for VOI and **99.6%** for both acquisition and type. VOI is the harder label. Type and acquisition are nearly clean.
+
+
+| Field       | Accuracy | Precision | Recall | F1     |
+| ----------- | -------- | --------- | ------ | ------ |
+| VOI         | 0.9659   | 0.9667    | 0.9659 | 0.9658 |
+| Acquisition | 0.9962   | 0.9962    | 0.9962 | 0.9962 |
+| Type        | 0.9962   | 0.9963    | 0.9962 | 0.9962 |
+
+
+Metrics are weighted. The merge still writes `master.csv`: one row per scan, with the three predictions and the BIDS filename they imply.
+
+![Confusion matrices for VOI, acquisition, and type](assets/pipeline-confusion.png)
+
+## Interpretation
+
+The pipeline works, and the headline numbers are  high. They are not all from one model. Type and acquisition come from rules on the header. VOI comes from TotalSegmentator. A 99.6% score on type or acquisition means the header fields were present and agreed with the reference on almost every scan. It does not mean we solved the original problem, which is a header that is missing or wrong. On this set the rules missed one axial scan and one t2w scan. That is a good result for clean metadata. It will not hold on the scans whose headers are the thing we cannot trust.
+
+VOI is the part that actually reads the image, and it is the weak spot. Weighted accuracy of 96.6% looks strong because cervical and thoracic dominate the 264 scans. Full-spine had two scans, and both were wrong. The pipeline never predicted full-spine at all. The other misses sit on boundaries: one cervical scan called cervical-thoracic, and a few thoracic scans called lumbar or cervical. That is what a coverage rule does when a scan only partly overlaps a region. Lumbar, with 37 scans, was clean.
+
+Two limits sit under these numbers. The set is imbalanced, so a weighted score flatters the common classes and hides a label we cannot call. And this check is one collection of scans. It does not show whether the same VOI calls hold on a different site or a different field of view. The pipeline is good enough to organize the data we labelled. It is not a general reader of every spine MRI.
 
 ## Public demo
 
@@ -43,25 +52,26 @@ pip install -r requirements.txt
 python demo/run_demo.py
 ```
 
-Emits `demo/output/manifest.csv` with predicted VOI/acq/type and target filename for synthetic inputs — same **row-level audit idea** as production `master.csv`, without copying real volumes or calling TotalSegmentator.
-
-## Honest scope
-
-| Stage | Public demo | Production |
-|-------|-------------|------------|
-| Metadata rules | deterministic stub matching sidecar fields | same idea; aggregate joint type+acq accuracy **99.3%** on 138-scan eval |
-| Anatomy / VOI | mocked vertebra presence → cervical/thoracic/lumbar(/joint) | TotalSegmentator `vertebrae_mr` + coverage thresholds |
-| Learned contrast/orientation | interface stub | [spine-mri-ml-benchmark](https://github.com/klasinlapaprechar/spine-mri-ml-benchmark) + [HF weights](https://huggingface.co/klasinlapaprechar/spine-mri-vision-model-training) |
-| QA / splits / synthetic | examples only | full lab tooling (private) |
-
-## Portfolio flow
+This writes `demo/output/manifest.csv` with a predicted VOI, acq, type, and target filename for each synthetic scan. It follows the same row-level idea as `master.csv`. It does not call TotalSegmentator, and it does not copy real volumes.
 
 ```text
-[1] spine-mri-ml-benchmark     problem + constraints → supervised bake-off
-[2] totalsegmentator-probe-study   alternative: frozen-encoder probes
-[3] clinical-dicom2bids-demo (this repo)   final merge → master.csv + BIDS paths
+synthetic NIfTI + sidecar JSON
+        │
+        ├─► rules metadata (type / acq from sidecar fields)
+        ├─► anatomical coverage (TotalSegmentator vertebrae → VOI; mocked in this demo)
+        └─► BIDS target filename + row-level audit CSV
 ```
+
+## What is in this repo
+
+
+| Stage                  | In this repo                                          | In the lab pipeline                                                                 |
+| ---------------------- | ----------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| Rules for type and acq | a small stub that reads the synthetic sidecar         | header rules; **99.6%** weighted accuracy for type and for acquisition on 264 scans |
+| VOI                    | mocked vertebra labels → cervical / thoracic / lumbar | TotalSegmentator `vertebrae_mr` plus coverage thresholds                            |
+| Merge                  | `manifest.csv`                                        | `master.csv` and a new BIDS path per scan                                           |
+
 
 ## Intentionally omitted
 
-Secure one-subject clinical runs, real DICOM trees, institution/site identifiers, server paths, production TotalSegmentator caches.
+Clinical runs, real DICOM trees, institution or site names, server paths, and TotalSegmentator caches.
